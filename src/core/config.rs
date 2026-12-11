@@ -19,7 +19,7 @@
  * You can be released from the requirements of the AGPLv3 license by
  * purchasing a commercial license. Please contact licensing@stalw.art
  * for more details.
-*/
+ */
 
 use std::{fs::File, io::BufReader, sync::Arc};
 
@@ -51,6 +51,7 @@ pub fn build_core(settings: &EnvSettings) -> Core {
             .build()
             .unwrap(),
         tls_acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(load_tls_config(settings))),
+        mailflare: settings.parse("mailflare").unwrap_or(false),
         jmap_url: if let Some(jmap_url) = settings.get("jmap-url") {
             jmap_url
         } else {

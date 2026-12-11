@@ -19,7 +19,7 @@
  * You can be released from the requirements of the AGPLv3 license by
  * purchasing a commercial license. Please contact licensing@stalw.art
  * for more details.
-*/
+ */
 
 use super::{
     client::SessionData,
@@ -183,7 +183,24 @@ impl Core {
         }
 
         let mut iter = result.iter();
-        let mut parent_id = None;
+        // Mailflare nests every role under one role-less node per mailbox; with a single
+        // such node, start below it so the Inbox becomes the top-level IMAP "INBOX".
+        let roots = result
+            .iter()
+            .filter(|m| m.parent_id().is_none())
+            .collect::<Vec<_>>();
+        let mut parent_id = match roots.as_slice() {
+            [root]
+                if self.mailflare
+                    && root.role() == Role::None
+                    && result
+                        .iter()
+                        .any(|m| m.role() == Role::Inbox && m.parent_id() == root.id()) =>
+            {
+                root.id()
+            }
+            _ => None,
+        };
         let mut path = Vec::new();
         let mut iter_stack = Vec::new();
 

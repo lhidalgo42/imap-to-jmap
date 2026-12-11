@@ -19,7 +19,7 @@
  * You can be released from the requirements of the AGPLv3 license by
  * purchasing a commercial license. Please contact licensing@stalw.art
  * for more details.
-*/
+ */
 
 use std::sync::Arc;
 
@@ -185,6 +185,21 @@ impl SessionData {
             }
         }
 
+        let deleted = arguments.keywords.contains(&Flag::Deleted);
+        let local_deleted =
+            if self.core.mailflare && (deleted || arguments.operation == Operation::Set) {
+                if mailbox.id.mailbox_id.is_none() {
+                    return Err(StatusResponse::no(
+                        "Select a real folder before changing deletion flags.",
+                    )
+                    .with_code(ResponseCode::Cannot)
+                    .with_tag(arguments.tag));
+                }
+                Some(deleted && arguments.operation != Operation::Clear)
+            } else {
+                None
+            };
+
         // Build response
         let mut response = if !unchanged_failed {
             StatusResponse::completed(Command::Store(is_uid))
@@ -262,6 +277,17 @@ impl SessionData {
                     }
                 }
 
+                if let Some(set) = local_deleted {
+                    for id in &updated_ids {
+                        self.core
+                            .set_deleted_flag(&mailbox.id, id, set)
+                            .map_err(|_| {
+                                StatusResponse::database_failure()
+                                    .with_tag(response.tag.clone().unwrap())
+                            })?;
+                    }
+                }
+
                 // Update modseq
                 let mut modseq = u32::MAX;
                 if is_condstore {
@@ -293,13 +319,20 @@ impl SessionData {
                             items: emails
                                 .into_iter()
                                 .filter_map(|email| {
-                                    let mut items = vec![DataItem::Flags {
-                                        flags: email
-                                            .keywords()
-                                            .iter()
-                                            .map(|k| Flag::parse_jmap(k.to_string()))
-                                            .collect(),
-                                    }];
+                                    let mut flags: Vec<_> = email
+                                        .keywords()
+                                        .iter()
+                                        .map(|k| Flag::parse_jmap(k.to_string()))
+                                        .collect();
+                                    if self.core.mailflare
+                                        && self
+                                            .core
+                                            .deleted_flag(&mailbox.id, email.id().unwrap_or(""))
+                                            .unwrap_or(false)
+                                    {
+                                        flags.push(Flag::Deleted);
+                                    }
+                                    let mut items = vec![DataItem::Flags { flags }];
                                     let imap_id = ids.get(email.id().unwrap_or(""))?;
                                     if is_uid {
                                         items.push(DataItem::Uid { uid: imap_id.uid });

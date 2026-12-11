@@ -19,7 +19,7 @@
  * You can be released from the requirements of the AGPLv3 license by
  * purchasing a commercial license. Please contact licensing@stalw.art
  * for more details.
-*/
+ */
 
 pub mod client;
 pub mod config;
@@ -47,6 +47,7 @@ pub struct Core {
     pub db: Arc<sled::Db>,
     pub worker_pool: rayon::ThreadPool,
     pub jmap_url: String,
+    pub mailflare: bool,
     pub trusted_hosts: Vec<String>,
     pub folder_shared: String,
     pub folder_all: String,

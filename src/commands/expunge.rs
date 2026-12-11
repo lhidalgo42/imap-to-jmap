@@ -19,11 +19,14 @@
  * You can be released from the requirements of the AGPLv3 license by
  * purchasing a commercial license. Please contact licensing@stalw.art
  * for more details.
-*/
+ */
 
 use std::sync::Arc;
 
-use jmap_client::{core::query, email::query::Filter};
+use jmap_client::{
+    core::query,
+    email::{query::Filter, Property},
+};
 
 use crate::{
     core::{
@@ -46,10 +49,29 @@ impl Session {
         let (data, mailbox) = self.state.select_data();
 
         // Parse sequence to operate on
-        let sequence = if let Some(Token::Argument(value)) = request.tokens.into_iter().next() {
-            parse_sequence_set(&value).ok()
-        } else {
-            None
+        let sequence = match (is_uid, request.tokens.as_slice()) {
+            (false, []) => None,
+            (true, [Token::Argument(value)]) => match parse_sequence_set(value) {
+                Ok(sequence) => Some(sequence),
+                Err(_) => {
+                    return self
+                        .write_bytes(
+                            StatusResponse::bad("Invalid UID set.")
+                                .with_tag(request.tag)
+                                .into_bytes(),
+                        )
+                        .await
+                }
+            },
+            _ => {
+                return self
+                    .write_bytes(
+                        StatusResponse::bad("Invalid EXPUNGE arguments.")
+                            .with_tag(request.tag)
+                            .into_bytes(),
+                    )
+                    .await
+            }
         };
 
         let jmap_state = match data.expunge(mailbox.clone(), sequence).await {
@@ -122,6 +144,85 @@ impl SessionData {
         mailbox: Arc<SelectedMailbox>,
         sequence: Option<Sequence>,
     ) -> crate::core::Result<String> {
+        if self.core.mailflare {
+            let folder = mailbox.id.mailbox_id.as_deref().ok_or_else(|| {
+                StatusResponse::no("Select a real folder before expunging.")
+                    .with_code(ResponseCode::Cannot)
+            })?;
+            let candidates: Vec<String> = match sequence {
+                Some(sequence) => mailbox
+                    .sequence_to_jmap(&sequence, true)
+                    .await?
+                    .keys()
+                    .cloned()
+                    .collect(),
+                None => mailbox.state.lock().jmap_ids.clone(),
+            };
+            let mut marked = Vec::new();
+            for id in candidates {
+                if self
+                    .core
+                    .deleted_flag(&mailbox.id, &id)
+                    .map_err(|_| StatusResponse::database_failure())?
+                {
+                    marked.push(id);
+                }
+            }
+            if marked.is_empty() {
+                return self.get_jmap_state(&mailbox.id.account_id).await;
+            }
+            let limit = self
+                .client
+                .session()
+                .core_capabilities()
+                .map(|c| c.max_objects_in_get().min(c.max_objects_in_set()))
+                .unwrap_or(500)
+                .max(1);
+            let mut state = String::new();
+            for chunk in marked.chunks(limit) {
+                let mut get = self.client.build();
+                get.get_email()
+                    .account_id(&mailbox.id.account_id)
+                    .ids(chunk.iter().cloned())
+                    .properties([Property::Id, Property::MailboxIds]);
+                let response = get
+                    .send_get_email()
+                    .await
+                    .map_err(|e| e.into_status_response())?;
+                let ids: Vec<_> = response
+                    .list()
+                    .iter()
+                    .filter_map(|email| {
+                        email
+                            .mailbox_ids()
+                            .contains(&folder)
+                            .then(|| email.id())
+                            .flatten()
+                    })
+                    .collect();
+                state = response.state().to_string();
+                if ids.is_empty() {
+                    continue;
+                }
+                let mut set = self.client.build();
+                set.set_email()
+                    .account_id(&mailbox.id.account_id)
+                    .if_in_state(&state)
+                    .destroy(ids.iter().copied());
+                let mut result = set
+                    .send_set_email()
+                    .await
+                    .map_err(|e| e.into_status_response())?;
+                state = result.take_new_state();
+                for id in ids {
+                    result.destroyed(id).map_err(|e| e.into_status_response())?;
+                    self.core
+                        .set_deleted_flag(&mailbox.id, id, false)
+                        .map_err(|_| StatusResponse::database_failure())?;
+                }
+            }
+            return Ok(state);
+        }
         let mut request = self.client.build();
         let result_ref = request
             .query_email()

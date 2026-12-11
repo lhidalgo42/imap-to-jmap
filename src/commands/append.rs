@@ -19,11 +19,11 @@
  * You can be released from the requirements of the AGPLv3 license by
  * purchasing a commercial license. Please contact licensing@stalw.art
  * for more details.
-*/
+ */
 
 use std::sync::Arc;
 
-use jmap_client::client::Client;
+use jmap_client::{client::Client, mailbox::Role};
 use tracing::debug;
 
 use crate::{
@@ -80,6 +80,29 @@ impl Session {
                             .await;
                     };
 
+                let dest = mailbox.mailbox_id.as_deref().unwrap();
+                let drafts = if data.core.mailflare {
+                    dest.rsplit_once('~').and_then(|(root, role)| {
+                        if role != "sent" {
+                            return None;
+                        }
+                        let id = format!("{root}~drafts");
+                        data.mailboxes
+                            .lock()
+                            .iter()
+                            .any(|account| {
+                                account.account_id == mailbox.account_id
+                                    && account
+                                        .mailbox_data
+                                        .get(&id)
+                                        .is_some_and(|m| m.role == Role::Drafts)
+                            })
+                            .then_some(id)
+                    })
+                } else {
+                    None
+                };
+
                 // Check if mailbox is selected
                 let is_dest_selected = matches!(&selected_mailbox, Some(selected_mailbox)
                                 if selected_mailbox.id.as_ref() == mailbox.as_ref());
@@ -90,16 +113,35 @@ impl Session {
                         StatusResponse::completed(Command::Append).with_tag(arguments.tag);
 
                     for message in arguments.messages {
-                        match append_message(
+                        let dest = mailbox.mailbox_id.as_deref().unwrap();
+                        let result = append_message(
                             &data.client,
                             &mailbox.account_id,
                             message.message,
-                            [mailbox.mailbox_id.as_ref().unwrap()],
+                            [drafts.as_deref().unwrap_or(dest)],
                             message.flags.iter().map(|f| f.to_jmap()).into(),
                             message.received_at,
                         )
-                        .await
-                        {
+                        .await;
+                        let result = match result {
+                            Ok((email, _)) if drafts.is_some() => {
+                                let id = email.id().unwrap_or_default().to_owned();
+                                let mut request = data.client.build();
+                                request
+                                    .set_email()
+                                    .account_id(&mailbox.account_id)
+                                    .update(&id)
+                                    .mailbox_ids([dest]);
+                                // ponytail: on ambiguous write failure leave the draft recoverable;
+                                // never resend the MIME or destroy a potentially filed message.
+                                request.send_set_email().await.and_then(|mut response| {
+                                    response.updated(&id)?;
+                                    Ok((email, response.take_new_state()))
+                                })
+                            }
+                            result => result,
+                        };
+                        match result {
                             Ok((mut email, new_state)) => {
                                 // Update last known state for the selected mailbox
                                 if is_dest_selected {
@@ -220,7 +262,10 @@ where
     V: IntoIterator<Item = W>,
     W: Into<String>,
 {
-    let blob_id = client.upload(None, raw_message, None).await?.take_blob_id();
+    let blob_id = client
+        .upload(Some(account_id), raw_message, Some("message/rfc822"))
+        .await?
+        .take_blob_id();
     let mut request = client.build();
     let import_request = request
         .import_email()

@@ -12,7 +12,7 @@ edition = "2021"
 resolver = "2"
 
 [dependencies]
-jmap-client = { git = "https://github.com/stalwartlabs/jmap-client", features = ["websockets", "follow-trusted"] }
+jmap-client = { path = "vendor/jmap-client", features = ["websockets"] }
 mail-parser = { git = "https://github.com/stalwartlabs/mail-parser" }
 ahash = "0.8.0"
 chrono = { version = "0.4"}
@@ -31,6 +31,7 @@ base64 = "0.13"
 md5 = "0.7.0"
 
 [dev-dependencies]
+
 
 
 [profile.dev]

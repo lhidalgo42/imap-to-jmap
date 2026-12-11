@@ -127,3 +127,52 @@ a commercial license. Please contact licensing@stalw.art for more details.
 
 Copyright (C) 2020-2022, Stalwart Labs Ltd.
 
+
+## Mailflare compatibility (this fork)
+
+This branch targets [Mailflare](https://github.com/hieunc229/mailflare) 0.6.x while retaining the generic JMAP proxy mode. It uses a vendored `jmap-client` with the official `reqwest` crate because Stalwart's original reqwest fork is no longer available. The vendored dependency retains its Apache-2.0/MIT licenses.
+
+Enable the compatibility behavior in the YAML configuration:
+
+```yaml
+mailflare: true
+jmap-url: https://mail.example.com
+jmap-trusted-hosts: mail.example.com
+```
+
+Or set `MAILFLARE=true`, `JMAP_URL` and `JMAP_TRUSTED_HOSTS` as environment variables. Authenticate IMAP with a **Mailflare app password**, not the account password. The account name is the email address.
+
+Mailflare-specific behavior:
+
+- A single role-less JMAP account node is flattened so its Inbox appears as IMAP `INBOX`.
+- `APPEND` to Sent imports through Drafts and then files the message in Sent. If the filing result is uncertain, the draft is left recoverable rather than retried or deleted.
+- Mailflare stores a message in exactly one folder. `COPY` is refused with `CANNOT`; use `MOVE`. No copy is reported unless the backend actually created one.
+- `$deleted` is not persisted by Mailflare, so the proxy stores the IMAP Deleted marker in its local cache, keyed by account, folder and message. `EXPUNGE`, `UID EXPUNGE` and `CLOSE` revalidate folder membership before destroying only marked messages. Moving a message clears its source-folder marker.
+- This is an IMAP bridge only. Configure the phone's outgoing SMTP separately (for example Resend on `smtp.resend.com:465`). It does not provide POP3.
+
+### Docker
+
+```sh
+docker build -t imap-to-jmap:mailflare .
+docker volume create imap-jmap-data
+docker run -d --name imap-to-jmap \
+  -p 127.0.0.1:1993:1993 \
+  -e JMAP_URL=https://mail.example.com \
+  -e JMAP_TRUSTED_HOSTS=mail.example.com \
+  -e MAILFLARE=true \
+  -e TLS_HOSTNAME=imap.example.com \
+  -v imap-jmap-data:/data \
+  imap-to-jmap:mailflare
+```
+
+The container listens with implicit TLS on port `1993`; plaintext IMAP is not enabled. If no certificate exists, the entrypoint creates a **self-signed** certificate in `/data/tls`. That is only suitable for an isolated/local test. Before exposing IMAP to phones, mount a certificate and private key trusted by those devices at `CERT_PATH` and `KEY_PATH`, protect the port with TLS and appropriate network controls, and use a dedicated app password per device. Publishing port 1993 on `127.0.0.1` does not make it reachable from a phone.
+
+### Mailflare integration test
+
+`tests/mailflare.py` exercises Sent filing, COPY rejection without source loss, MOVE, persisted Deleted markers, scoped expunge and CLOSE. Run it only against a disposable Mailflare instance and a loopback-only bridge:
+
+```sh
+python3 -I tests/mailflare.py /path/to/test-ca-or-cert.pem /path/to/app-password-file
+```
+
+The test expects the fixture account `pilot@example.test` and IMAP TLS at `127.0.0.1:1993`. It creates and deletes synthetic messages; do not point it at production.

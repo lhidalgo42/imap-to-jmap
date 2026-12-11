@@ -19,7 +19,7 @@
  * You can be released from the requirements of the AGPLv3 license by
  * purchasing a commercial license. Please contact licensing@stalw.art
  * for more details.
-*/
+ */
 
 use std::{sync::Arc, time::SystemTime};
 
@@ -66,6 +66,7 @@ pub const MODSEQ_TO_STATE: u8 = 4;
 pub const STATE_TO_MODSEQ: u8 = 5;
 pub const HIGHEST_MODSEQ: u8 = 6;
 pub const JMAP_DELETED_IDS: u8 = 7;
+const IMAP_DELETED_FLAG: u8 = 8;
 
 impl SessionData {
     pub async fn synchronize_messages(
@@ -142,6 +143,26 @@ pub enum MappingOptions {
 }
 
 impl Core {
+    pub fn deleted_flag(&self, mailbox: &MailboxId, id: &str) -> Result<bool, sled::Error> {
+        self.db
+            .contains_key(serialize_key(mailbox, IMAP_DELETED_FLAG, id.as_bytes()))
+    }
+
+    pub fn set_deleted_flag(
+        &self,
+        mailbox: &MailboxId,
+        id: &str,
+        set: bool,
+    ) -> Result<(), sled::Error> {
+        let key = serialize_key(mailbox, IMAP_DELETED_FLAG, id.as_bytes());
+        if set {
+            self.db.insert(key, &[])?;
+        } else {
+            self.db.remove(key)?;
+        }
+        Ok(())
+    }
+
     pub async fn update_uids(
         &self,
         mailbox: Arc<MailboxId>,
@@ -196,6 +217,7 @@ impl Core {
                                 .to_be_bytes(),
                         );
                         batch.insert(serialize_key(&mailbox, JMAP_DELETED_IDS, jmap_id), buf);
+                        batch.remove(serialize_key(&mailbox, IMAP_DELETED_FLAG, jmap_id));
 
                         // Delete mappings from cache
                         batch.remove(key);
@@ -372,6 +394,7 @@ impl Core {
                             .to_be_bytes(),
                     );
                     batch.insert(serialize_key(&mailbox, JMAP_DELETED_IDS, jmap_id), buf);
+                    batch.remove(serialize_key(&mailbox, IMAP_DELETED_FLAG, jmap_id));
 
                     // Delete mappings from cache
                     batch.remove(key);

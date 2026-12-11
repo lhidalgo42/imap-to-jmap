@@ -1,0 +1,8 @@
+.git
+.github
+target
+tests
+*.log
+*.pem
+Dockerfile*
+docker-compose*.yml

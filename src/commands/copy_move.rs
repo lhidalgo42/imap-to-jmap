@@ -19,7 +19,7 @@
  * You can be released from the requirements of the AGPLv3 license by
  * purchasing a commercial license. Please contact licensing@stalw.art
  * for more details.
-*/
+ */
 
 use std::sync::Arc;
 
@@ -134,6 +134,17 @@ impl SessionData {
         is_uid: bool,
         is_qresync: bool,
     ) -> Result<(), StatusResponse> {
+        if self.core.mailflare && !is_move {
+            return Err(StatusResponse::no("Mailflare cannot duplicate messages across folders. Use MOVE to relocate the original.")
+                .with_code(ResponseCode::Cannot).with_tag(arguments.tag));
+        }
+        if self.core.mailflare && src_mailbox.id.mailbox_id.is_none() {
+            return Err(
+                StatusResponse::no("Select a real folder before moving messages.")
+                    .with_code(ResponseCode::Cannot)
+                    .with_tag(arguments.tag),
+            );
+        }
         // Convert IMAP ids to JMAP ids.
         let ids = match src_mailbox
             .sequence_to_jmap(&arguments.sequence_set, is_uid)

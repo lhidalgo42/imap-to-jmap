@@ -19,7 +19,7 @@
  * You can be released from the requirements of the AGPLv3 license by
  * purchasing a commercial license. Please contact licensing@stalw.art
  * for more details.
-*/
+ */
 
 use std::{borrow::Cow, sync::Arc};
 
@@ -388,6 +388,20 @@ impl SessionData {
                     None
                 };
 
+                let deleted = if self.core.mailflare {
+                    match self
+                        .core
+                        .deleted_flag(&mailbox.id, email.id().unwrap_or_default())
+                    {
+                        Ok(deleted) => deleted,
+                        Err(_) => {
+                            return StatusResponse::database_failure().with_tag(arguments.tag)
+                        }
+                    }
+                } else {
+                    false
+                };
+
                 // Build response
                 let mut items = Vec::with_capacity(arguments.attributes.len());
                 let set_seen_flag =
@@ -456,6 +470,9 @@ impl SessionData {
                                 .iter()
                                 .map(|k| Flag::parse_jmap(k.to_string()))
                                 .collect::<Vec<_>>();
+                            if deleted {
+                                flags.push_unique(Flag::Deleted);
+                            }
                             if set_seen_flag {
                                 flags.push(Flag::Seen);
                             }
@@ -596,6 +613,9 @@ impl SessionData {
                         .iter()
                         .map(|k| Flag::parse_jmap(k.to_string()))
                         .collect::<Vec<_>>();
+                    if deleted {
+                        flags.push_unique(Flag::Deleted);
+                    }
                     flags.push(Flag::Seen);
                     items.push(DataItem::Flags { flags });
                 }

@@ -19,7 +19,7 @@
  * You can be released from the requirements of the AGPLv3 license by
  * purchasing a commercial license. Please contact licensing@stalw.art
  * for more details.
-*/
+ */
 
 use crate::core::{
     client::{Session, State},
@@ -31,7 +31,11 @@ impl Session {
     pub async fn handle_close(&mut self, request: Request<Command>) -> Result<(), ()> {
         let (data, mailbox) = self.state.select_data();
         if mailbox.is_select {
-            data.expunge(mailbox, None).await.ok();
+            if let Err(response) = data.expunge(mailbox, None).await {
+                return self
+                    .write_bytes(response.with_tag(request.tag).into_bytes())
+                    .await;
+            }
         }
 
         self.state = State::Authenticated { data };
