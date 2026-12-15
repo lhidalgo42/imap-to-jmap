@@ -13,7 +13,7 @@ const sessions = new WeakMap();
 const attempts = new Map();
 const server = new SMTPServer({
   secure: true,
-  minVersion: 'TLSv1.3',
+  minVersion: 'TLSv1.2', // Gmail and Apple Mail on phones negotiate TLS 1.2.
   key: readFileSync(process.env.SMTP_KEY ?? '/data/tls/imap.key'),
   cert: readFileSync(process.env.SMTP_CERT ?? '/data/tls/imap.crt'),
   name: 'mail submission',
