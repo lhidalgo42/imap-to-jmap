@@ -48,6 +48,7 @@ pub struct Core {
     pub worker_pool: rayon::ThreadPool,
     pub jmap_url: String,
     pub mailflare: bool,
+    pub submission_receipts: Option<String>,
     pub trusted_hosts: Vec<String>,
     pub folder_shared: String,
     pub folder_all: String,

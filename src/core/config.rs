@@ -52,6 +52,7 @@ pub fn build_core(settings: &EnvSettings) -> Core {
             .unwrap(),
         tls_acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(load_tls_config(settings))),
         mailflare: settings.parse("mailflare").unwrap_or(false),
+        submission_receipts: settings.get("submission-receipts"),
         jmap_url: if let Some(jmap_url) = settings.get("jmap-url") {
             jmap_url
         } else {

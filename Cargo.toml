@@ -29,6 +29,7 @@ futures = "0.3"
 parking_lot = "0.12.0"
 base64 = "0.13"
 md5 = "0.7.0"
+ring = "0.17"
 
 [dev-dependencies]
 

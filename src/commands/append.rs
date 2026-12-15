@@ -114,6 +114,52 @@ impl Session {
 
                     for message in arguments.messages {
                         let dest = mailbox.mailbox_id.as_deref().unwrap();
+                        // Mail sent through the SMTP bridge is already in Sent; a client's
+                        // own Sent upload of it is acknowledged instead of filed twice.
+                        // A receipt is useful only while the message still belongs to this Sent folder.
+                        let receipt = drafts
+                            .as_ref()
+                            .and(data.core.submission_receipts.as_deref())
+                            .and_then(|dir| {
+                                let parsed = mail_parser::Message::parse(&message.message)?;
+                                let scope = format!(
+                                    "{}\0{}\0{}",
+                                    mailbox.account_id,
+                                    dest,
+                                    parsed.get_message_id()?
+                                );
+                                let digest =
+                                    ring::digest::digest(&ring::digest::SHA256, scope.as_bytes());
+                                let hex: String =
+                                    digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+                                std::fs::read_to_string(format!("{dir}/{hex}.sent")).ok()
+                            })
+                            .filter(|id| id.starts_with("msg_"));
+                        if let Some(id) = receipt {
+                            let mut request = data.client.build();
+                            request
+                                .get_email()
+                                .account_id(&mailbox.account_id)
+                                .ids([&id]);
+                            match request.send_get_email().await {
+                                Ok(result)
+                                    if result.list().iter().any(|email| {
+                                        email.id() == Some(&id)
+                                            && email.mailbox_ids().contains(&dest)
+                                    }) =>
+                                {
+                                    created_jmap_ids.push(id);
+                                    continue;
+                                }
+                                Ok(_) => (),
+                                Err(error) => {
+                                    response = error
+                                        .into_status_response()
+                                        .with_tag(response.tag.unwrap());
+                                    break;
+                                }
+                            }
+                        }
                         let result = append_message(
                             &data.client,
                             &mailbox.account_id,

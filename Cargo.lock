@@ -1290,6 +1290,7 @@ dependencies = [
  "num_cpus",
  "parking_lot 0.12.1",
  "rayon",
+ "ring 0.17.14",
  "rustls 0.20.7",
  "rustls-pemfile",
  "sled",

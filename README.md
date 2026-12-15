@@ -176,3 +176,24 @@ python3 -I tests/mailflare.py /path/to/test-ca-or-cert.pem /path/to/app-password
 ```
 
 The test expects the fixture account `pilot@example.test` and IMAP TLS at `127.0.0.1:1993`. It creates and deletes synthetic messages; do not point it at production.
+
+## SMTP submission to Mailflare (this fork)
+
+`smtp/` is a small SMTP submission server (implicit TLS) that hands each message to Mailflare over JMAP: `Email/import` into Drafts, then `EmailSubmission/set`. Mailflare sends it with its configured provider and files it in Sent. Phones use the same Mailflare app password for IMAP and SMTP.
+
+- Authentication is required (`AUTH PLAIN`/`LOGIN` over TLS). `MAIL FROM` and the `From` header must be one of the account's JMAP identities.
+- Every `To`/`Cc`/`Bcc` header address must be in the SMTP envelope. Envelope-only recipients are added as `Bcc`, which Mailflare delivers without exposing them. A visible `To` is required.
+- A stable `Message-ID` is required. Receipts in `/data/submission` stop the same message from being sent twice on retry. If Mailflare does not confirm the send, the client gets a temporary error and that Message-ID stays blocked until you check the draft in Mailflare, so an uncertain send is never repeated automatically.
+- With `SUBMISSION_RECEIPTS` set to the same directory, the IMAP bridge acknowledges a client's Sent upload of a message it already submitted (and still in Sent) instead of storing a second copy.
+- Limits: 10 MB per message (Mailflare's JMAP upload limit), 50 recipients, ASCII addresses only (no SMTPUTF8).
+
+Build and run (shares the IMAP data volume for TLS and receipts):
+
+```sh
+docker build -f smtp/Dockerfile -t mailflare-smtp:local .
+docker run -d -p 465:1465 -e JMAP_URL=https://mail.example.com \
+  -e SMTP_CERT=/data/tls/smtp.crt -e SMTP_KEY=/data/tls/smtp.key \
+  -v imap-jmap-data:/data mailflare-smtp:local
+```
+
+Tests: `node --test tests/submission.cjs` (inside the Mailflare image, which provides `smtp-server` and `better-sqlite3`) and `tests/smtp-integration.py` against a disposable Mailflare and a local SMTP sink only.
